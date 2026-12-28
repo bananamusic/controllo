@@ -28,8 +28,9 @@ body{font-family:Arial,sans-serif;margin:12px 12px 200px;font-size:17px}h2{font-
 <script>
 // Indirizzo pubblico dell'app dello script (Gestisci deployment). Resta uguale finché si aggiorna con "Nuova versione".
 var API = "https://script.google.com/macros/s/AKfycbz62s8AGiI2PPUqtysd0dg6_Czll2KAB4tVdbkoTVkrlPaKw65TFPCUpbSyrGM3Rj0V/exec";
+// versione pagina: 2 (28/12)
 var Q = new URLSearchParams(location.search), D = { ordine: Q.get("o") || "", task: Q.get("t") || "", k: Q.get("k") || "", articoli: [] };
-var A = [], fatti = {}, finito = false, vista = [], ultimaFoto = "", codiceDubbio = "", dubbio = false, lettore = null, visti = {};
+var A = [], fatti = {}, finito = false, vista = [], ultimaFoto = "", codiceDubbio = "", dubbio = false, lettore = null, visti = {};   // visti[codice] = {t: ultima volta visto, n: letture di fila, usato: già contato}
 
 function $(i) { return document.getElementById(i); }
 function apiGet(par) {
@@ -96,13 +97,16 @@ function controlla(codice, tuttiCodici) {
   }).catch(function () { sicuro(codice); });
 }
 function sicuro(codice) {
+  if (utile(codice)) { controlla(codice); return; }   // il codice è giusto: niente "sono sicuro"
   codiceDubbio = String(codice); var h = "", n = 0;
   A.forEach(function (a, i) { if (aperto(i) && a.eans.length) { n++; h += "<button onclick='eanSbagliato(" + i + ")'>S&igrave;, &egrave; " + esc(a.nome) + ": il codice del sito &egrave; sbagliato</button>"; } });
   if (!n) return; h += "<button class='no' onclick='chiudiSicuro()'>No, prendo l'articolo giusto</button>"; var b = $("bsicuro"); b.innerHTML = h; b.style.display = "block";
 }
 function chiudiSicuro() { $("bsicuro").style.display = "none"; }
 function eanSbagliato(i) {
-  var codice = codiceDubbio; dubbio = true; $("bsicuro").style.display = "none"; var a = A[i], sito = a.eans.join(" / "); a.eans.push(codice);
+  var codice = codiceDubbio; $("bsicuro").style.display = "none"; var a = A[i], sito = a.eans.join(" / ");
+  if (a.eans.some(function (x) { return norm(x) === norm(codice); })) { controlla(codice); return; }   // uguale al sito: è giusto, nessuna segnalazione
+  dubbio = true; a.eans.push(codice);
   todo("Segnalo l'EAN da correggere…");
   apiPost("ean", { pid: a.pid, ref: a.ref, nome: a.nome, link: a.link, eanSito: sito, letto: codice, foto: ultimaFoto })
     .then(function (r) { todo("Segnalazione: " + (r.r || r.errore || "")); }).catch(function (e) { todo("Segnalazione non riuscita: " + e.message); });
@@ -123,9 +127,15 @@ function etichetta() {
 
 // --- fotocamera sempre accesa: legge da sola i codici EAN/UPC
 var FORMATI = function () { return [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]; };
-function letto(c) {   // stesso codice ignorato per 2,5 secondi (così il secondo pezzo uguale si conta riavvicinandolo)
-  var adesso = Date.now(); if (visti[c] && adesso - visti[c] < 2500) return; visti[c] = adesso;
+function letto(c) {
+  // Un codice conta una volta sola finché resta davanti alla fotocamera: per contare il pezzo successivo uguale
+  // bisogna toglierlo dall'inquadratura (almeno 1,5 s) e riavvicinarlo. Serve anche vederlo 2 volte di fila (niente letture "fantasma").
+  var adesso = Date.now(), s = visti[c];
+  if (!s || adesso - s.t > 1500) { visti[c] = { t: adesso, n: 1, usato: false }; return; }
+  s.t = adesso; s.n++;
+  if (s.usato || s.n < 2) return;
   if ($("bsicuro").style.display === "block") return;   // aspetta la risposta "sono sicuro / no"
+  s.usato = true;
   try { var v = $("vid"), cv = document.createElement("canvas"), r = Math.min(1, 900 / Math.max(v.videoWidth, v.videoHeight)); cv.width = v.videoWidth * r; cv.height = v.videoHeight * r; cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); ultimaFoto = cv.toDataURL("image/jpeg", 0.6); } catch (e) { ultimaFoto = ""; }
   scegli([c]);
 }
