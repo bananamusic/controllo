@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="it"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controllo prodotti – BananaMusic</title>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<style>
+body{font-family:Arial,sans-serif;margin:12px 12px 200px;font-size:17px}h2{font-size:20px;margin:6px 0}
+#vid{width:100%;max-height:34vh;object-fit:cover;border-radius:10px;background:#000;display:none}
+.riga{border:2px solid #ccc;border-radius:8px;padding:10px;margin:8px 0}.ok{border-color:#2a2;background:#efe}.man{border-color:#e67e00;background:#fff4e5}
+.vista{margin-top:8px;padding:10px 14px;font-size:16px;border:2px solid #e67e00;border-radius:8px;background:#fff;color:#b35900;font-weight:bold}
+#bfoto{position:fixed;left:10px;right:10px;bottom:10px;padding:20px;font-size:19px;background:#1a73e8;color:#fff;border-radius:12px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+#btutti{display:none;position:fixed;left:10px;right:10px;bottom:90px;padding:18px;font-size:19px;border:0;border-radius:12px;background:#ff8c00;color:#fff;font-weight:bold;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+#bsicuro{display:none;position:fixed;left:10px;right:10px;bottom:90px}#bsicuro button{display:block;width:100%;margin-top:8px;padding:16px;font-size:17px;border:0;border-radius:12px;background:#ff8c00;color:#fff;font-weight:bold;box-shadow:0 2px 10px rgba(0,0,0,.3)}#bsicuro button.no{background:#fff;color:#d22;border:2px solid #d22}
+#beti{display:none;position:fixed;left:10px;right:10px;bottom:10px;padding:22px;font-size:21px;background:#f5c400;color:#222;border-radius:12px;text-align:center;text-decoration:none;box-shadow:0 2px 10px rgba(0,0,0,.3)}#beti.pronta{background:#185;color:#fff}
+#esito{padding:12px;border-radius:8px;font-size:19px;margin:10px 0;display:none}.verde{background:#2a2;color:#fff}.rosso{background:#d22;color:#fff}.giallo{background:#f5c400;color:#222}
+.piccolo{font-size:13px;color:#666}input{font-size:18px;padding:8px;width:60%}
+</style></head><body>
+<h2>Ordine <span id="nord">…</span></h2>
+<video id="vid" playsinline muted autoplay></video>
+<div id="modo" class="piccolo"></div>
+<div id="esito"></div>
+<div id="lista">Carico gli articoli…</div><div id="todo" class="piccolo"></div>
+<div class="piccolo">Codice illeggibile? Scrivilo: <input id="man" inputmode="numeric"> <button onclick="manuale()">OK</button></div>
+<button id="btutti"></button><div id="bsicuro"></div>
+<a id="beti" target="_blank" rel="noopener">&#128424; Apri etichetta</a>
+<label id="bfoto">&#128247; Fotografa codice a barre<input id="foto" type="file" accept="image/*" capture="environment" style="display:none"></label>
+<script>
+// Indirizzo pubblico dell'app dello script (Gestisci deployment). Resta uguale finché si aggiorna con "Nuova versione".
+var API = "https://script.google.com/macros/s/AKfycbz62s8AGiI2PPUqtysd0dg6_Czll2KAB4tVdbkoTVkrlPaKw65TFPCUpbSyrGM3Rj0V/exec";
+var Q = new URLSearchParams(location.search), D = { ordine: Q.get("o") || "", task: Q.get("t") || "", k: Q.get("k") || "", articoli: [] };
+var A = [], fatti = {}, finito = false, vista = [], ultimaFoto = "", codiceDubbio = "", dubbio = false, lettore = null, visti = {};
+
+function $(i) { return document.getElementById(i); }
+function apiGet(par) {
+  var u = API + "?" + new URLSearchParams(Object.assign({ o: D.ordine, t: D.task, k: D.k }, par)).toString();
+  return fetch(u, { credentials: "omit", redirect: "follow" }).then(function (r) { return r.json(); });
+}
+function apiPost(azione, x) {
+  return fetch(API, { method: "POST", credentials: "omit", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ azione: azione, o: D.ordine, t: D.task, k: D.k, x: x }) }).then(function (r) { return r.json(); });
+}
+function norm(c) { return String(c || "").replace(/[^0-9]/g, "").replace(/^0+/, ""); }
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function tutti() { return A.length > 0 && A.every(function (a, i) { return (fatti[i] || 0) >= a.q; }); }
+function aperto(i) { return (fatti[i] || 0) < A[i].q; }
+function utile(c) { c = norm(c); return A.some(function (a, i) { return aperto(i) && a.eans.some(function (x) { return norm(x) === c; }); }); }
+
+function disegna() {
+  $("nord").textContent = D.ordine; var h = "";
+  A.forEach(function (a, i) {
+    var n = fatti[i] || 0, ok = n >= a.q;
+    h += "<div class='riga" + (ok ? " ok" : (a.man ? " man" : "")) + "'>" + (ok ? "&#10004; " : "") + "<b>" + a.q + "pz</b> " + esc(a.nome)
+      + "<br><span class='piccolo'>" + (a.eans.length ? "EAN " + esc(a.eans.join(" / ")) : "Senza EAN sul sito") + " &middot; controllati " + n + " di " + a.q + "</span>"
+      + (a.man && !ok ? "<br><b style='color:#b35900'>&#9888; Spuntato a mano su Todoist: va controllato</b>" : "")
+      + (!ok && !a.eans.length ? "<br><button class='vista' onclick='aVista(" + i + ")'>&#128065; Conferma a vista</button>" : "") + "</div>";
+  });
+  if (!A.length) h = D.errore ? "Errore: " + esc(D.errore) : "Nessun articolo trovato nel task.";
+  $("lista").innerHTML = h;
+  if (tutti()) { esito("verde", "&#10004; TUTTO GIUSTO: puoi chiudere il pacco"); $("bfoto").style.display = "none"; ferma(); }
+}
+function esito(cl, t) { if (cl !== "verde") $("btutti").style.display = "none"; $("bsicuro").style.display = "none"; var e = $("esito"); e.className = cl; e.innerHTML = t; e.style.display = "block"; }
+function todo(t) { $("todo").textContent = t; }
+
+function segna(i, come, codice) {
+  var a = A[i], fine = tutti(); if (fine) { finito = true; etichetta(); } disegna();
+  var subFatto = !!a.sub && A.every(function (b, j) { return b.sub !== a.sub || !aperto(j); });
+  if ((fatti[i] || 0) < a.q && !fine) return;
+  todo("Aggiorno Todoist…");
+  apiPost("segna", { sub: a.sub, nome: a.nome, come: come, codice: codice || "", subFatto: subFatto, fine: fine, vista: vista })
+    .then(function (r) { todo(r.r ? "Todoist: " + r.r : (r.errore ? "Todoist non aggiornato: " + r.errore : "")); })
+    .catch(function (e) { todo("Todoist non aggiornato: " + e.message); });
+}
+function aVista(i) { $("btutti").style.display = "none"; fatti[i] = A[i].q; vista.push(A[i].nome); esito("verde", "&#128065; Confermato a vista: " + esc(A[i].nome)); segna(i, "a vista"); }
+function tuttiPezzi(i, codice) { $("btutti").style.display = "none"; fatti[i] = A[i].q; esito("verde", "&#10004; Contati tutti i " + A[i].q + " pezzi: " + esc(A[i].nome)); segna(i, "foto + contati tutti", codice); }
+
+function controlla(codice, tuttiCodici) {
+  if (finito) return; var c = norm(codice), trovato = -1, pieno = false;
+  A.forEach(function (a, i) { if (trovato < 0 && a.eans.some(function (x) { return norm(x) === c; })) { if (aperto(i)) trovato = i; else pieno = true; } });
+  if (trovato >= 0) {
+    fatti[trovato] = (fatti[trovato] || 0) + 1; var a = A[trovato], n = fatti[trovato];
+    esito("verde", "&#10004; Giusto: " + esc(a.nome) + " (" + n + " di " + a.q + ")"); var bt = $("btutti");
+    if (n < a.q) { bt.innerHTML = "Ho contato tutti i " + a.q + " pezzi &#10004;"; bt.onclick = function () { bt.style.display = "none"; tuttiPezzi(trovato, codice); }; bt.style.display = "block"; } else bt.style.display = "none";
+    if (navigator.vibrate) navigator.vibrate(100);
+    segna(trovato, dubbio ? "codice diverso dal sito, confermato" : "foto", codice); dubbio = false; return;
+  }
+  if (pieno) { esito("rosso", "&#10060; Questo articolo l'hai gi&agrave; controllato tutte le volte che serve"); return; }
+  var altri = tuttiCodici && tuttiCodici.length > 1 ? "<br><span style='font-size:14px'>Codici letti: " + esc(tuttiCodici.join(", ")) + "</span>" : "";
+  esito("rosso", "&#10060; SBAGLIATO: il codice " + esc(codice) + " non &egrave; in questo task. Cerco che prodotto &egrave;…" + altri);
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  apiGet({ api: "cerca", codice: codice }).then(function (r) {
+    var n = r.nome || "", stesso = n && A.some(function (x) { return x.nome === n; });
+    esito("rosso", "&#10060; SBAGLIATO: codice " + esc(codice) + (n ? " = <b>" + esc(n) + "</b>" : " (non trovato sul sito)") + "<br>Non &egrave; in questo task."
+      + (n && !stesso ? "<br><b>Prendi l'articolo giusto e rifai la foto.</b>" : "") + altri);
+    if (!n || stesso) sicuro(codice);
+  }).catch(function () { sicuro(codice); });
+}
+function sicuro(codice) {
+  codiceDubbio = String(codice); var h = "", n = 0;
+  A.forEach(function (a, i) { if (aperto(i) && a.eans.length) { n++; h += "<button onclick='eanSbagliato(" + i + ")'>S&igrave;, &egrave; " + esc(a.nome) + ": il codice del sito &egrave; sbagliato</button>"; } });
+  if (!n) return; h += "<button class='no' onclick='chiudiSicuro()'>No, prendo l'articolo giusto</button>"; var b = $("bsicuro"); b.innerHTML = h; b.style.display = "block";
+}
+function chiudiSicuro() { $("bsicuro").style.display = "none"; }
+function eanSbagliato(i) {
+  var codice = codiceDubbio; dubbio = true; $("bsicuro").style.display = "none"; var a = A[i], sito = a.eans.join(" / "); a.eans.push(codice);
+  todo("Segnalo l'EAN da correggere…");
+  apiPost("ean", { pid: a.pid, ref: a.ref, nome: a.nome, link: a.link, eanSito: sito, letto: codice, foto: ultimaFoto })
+    .then(function (r) { todo("Segnalazione: " + (r.r || r.errore || "")); }).catch(function (e) { todo("Segnalazione non riuscita: " + e.message); });
+  controlla(codice);
+}
+function scegli(codici) {
+  var u = []; codici.forEach(function (c) { c = String(c || "").trim(); if (c && u.indexOf(c) < 0) u.push(c); });
+  if (!u.length) { esito("rosso", "Non riesco a leggere il codice: rifai la foto pi&ugrave; vicina e dritta, oppure scrivilo a mano."); return; }
+  var m = u.filter(utile)[0]; controlla(m || u[0], u);
+}
+function manuale() { var v = $("man").value; if (v) { ultimaFoto = ""; controlla(v); $("man").value = ""; } }
+function etichetta() {
+  var b = $("beti"); b.className = ""; b.style.display = "block"; b.removeAttribute("href"); b.innerHTML = "Cerco l'etichetta…";
+  apiGet({ api: "etichetta" }).then(function (r) {
+    if (r.url) { b.href = r.url; b.className = "pronta"; b.innerHTML = "&#128424; Apri etichetta"; } else b.innerHTML = "Etichetta non ancora arrivata: guarda nei commenti del task";
+  }).catch(function (e) { b.innerHTML = "Etichetta non trovata: " + e.message; });
+}
+
+// --- fotocamera sempre accesa: legge da sola i codici EAN/UPC
+var FORMATI = function () { return [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]; };
+function letto(c) {   // stesso codice ignorato per 2,5 secondi (così il secondo pezzo uguale si conta riavvicinandolo)
+  var adesso = Date.now(); if (visti[c] && adesso - visti[c] < 2500) return; visti[c] = adesso;
+  if ($("bsicuro").style.display === "block") return;   // aspetta la risposta "sono sicuro / no"
+  try { var v = $("vid"), cv = document.createElement("canvas"), r = Math.min(1, 900 / Math.max(v.videoWidth, v.videoHeight)); cv.width = v.videoWidth * r; cv.height = v.videoHeight * r; cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); ultimaFoto = cv.toDataURL("image/jpeg", 0.6); } catch (e) { ultimaFoto = ""; }
+  scegli([c]);
+}
+function avvia() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("modo").textContent = "Fotocamera dal vivo non disponibile: usa il pulsante Fotografa."; return; }
+  var v = $("vid"); v.style.display = "block";
+  if (window.BarcodeDetector) {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }).then(function (s) {
+      v.srcObject = s; v.play(); $("modo").textContent = "Fotocamera accesa: avvicina il codice a barre, legge da sola.";
+      var bd = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+      lettore = setInterval(function () { if (finito || v.readyState < 2) return; bd.detect(v).then(function (r) { if (r.length) letto(r[0].rawValue); }).catch(function () {}); }, 300);
+    }).catch(function (e) { v.style.display = "none"; $("modo").textContent = "Fotocamera non autorizzata (" + e.name + "): usa il pulsante Fotografa."; });
+  } else {
+    var h = new Map(); h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, FORMATI());
+    lettore = new ZXing.BrowserMultiFormatReader(h, 300);
+    lettore.decodeFromConstraints({ video: { facingMode: "environment" } }, v, function (res) { if (res && !finito) letto(res.getText()); })
+      .then(function () { $("modo").textContent = "Fotocamera accesa: avvicina il codice a barre, legge da sola."; })
+      .catch(function (e) { v.style.display = "none"; $("modo").textContent = "Fotocamera non autorizzata (" + (e && e.name) + "): usa il pulsante Fotografa."; });
+  }
+}
+function ferma() {
+  try { if (typeof lettore === "number") clearInterval(lettore); else if (lettore && lettore.reset) lettore.reset(); } catch (e) {}
+  var v = $("vid"); try { (v.srcObject && v.srcObject.getTracks() || []).forEach(function (t) { t.stop(); }); } catch (e) {} v.style.display = "none"; $("modo").textContent = "";
+}
+
+// --- foto (riserva, se la fotocamera dal vivo non va)
+$("foto").addEventListener("change", function (ev) {
+  var f = ev.target.files[0]; if (!f) return; esito("giallo", "Leggo i codici…");
+  var img = new Image(); img.onload = function () {
+    var m = 1600, s = Math.min(1, m / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+    cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s); cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    try { var r = Math.min(1, 900 / Math.max(cv.width, cv.height)), pk = document.createElement("canvas"); pk.width = Math.round(cv.width * r); pk.height = Math.round(cv.height * r); pk.getContext("2d").drawImage(cv, 0, 0, pk.width, pk.height); ultimaFoto = pk.toDataURL("image/jpeg", 0.6); } catch (e) { ultimaFoto = ""; }
+    leggi(cv);
+  };
+  img.src = URL.createObjectURL(f); ev.target.value = "";
+});
+function ritaglio(cv, x, y, w, h) { var c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(cv, x, y, w, h, 0, 0, w, h); return c; }
+function leggi(cv) {
+  if (window.BarcodeDetector) { new BarcodeDetector().detect(cv).then(function (r) { if (r.length) scegli(r.map(function (x) { return x.rawValue; })); else zxTutti(cv); }).catch(function () { zxTutti(cv); }); }
+  else zxTutti(cv);
+}
+function zxTutti(cv) {
+  var W = cv.width, H = cv.height, zone = [[0, 0, W, H], [0, 0, W, H / 2], [0, H / 2, W, H / 2], [0, 0, W / 2, H], [W / 2, 0, W / 2, H], [W / 4, H / 4, W / 2, H / 2]], trovati = [], i = 0;
+  var hints = new Map(); hints.set(ZXing.DecodeHintType.TRY_HARDER, true); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, FORMATI().concat([ZXing.BarcodeFormat.CODE_128]));
+  function prossima() {
+    if (i >= zone.length || trovati.some(utile)) { scegli(trovati); return; }
+    var z = zone[i++], c = i === 1 ? cv : ritaglio(cv, Math.round(z[0]), Math.round(z[1]), Math.round(z[2]), Math.round(z[3]));
+    new ZXing.BrowserMultiFormatReader(hints).decodeFromImageUrl(c.toDataURL("image/jpeg", 0.9)).then(function (x) { trovati.push(x.getText()); prossima(); }).catch(function () { prossima(); });
+  }
+  try { prossima(); } catch (e) { esito("rosso", "Errore lettura: " + e.message); }
+}
+
+// --- avvio
+if (!D.ordine || !D.task || !D.k) { $("lista").textContent = "Link non valido."; }
+else apiGet({ api: "articoli" }).then(function (r) {
+  if (r.errore) { D.errore = r.errore; A = []; disegna(); return; }
+  A = r.articoli || []; A.forEach(function (a, i) { if (a.ok) fatti[i] = a.q; });
+  disegna(); if (tutti()) { finito = true; etichetta(); } else avvia();
+}).catch(function (e) { $("lista").textContent = "Non riesco a caricare gli articoli: " + e.message; });
+</script>
+</body></html>
